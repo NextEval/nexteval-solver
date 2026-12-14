@@ -1,0 +1,8 @@
+# The source distribution carries the whole source tree, so the tests and the documentation build from it.
+graft .github
+graft docs
+graft examples
+graft tests
+graft tools
+include .gitignore AGENTS.md CHANGELOG.md CITATION.cff CONTRIBUTING.md mkdocs.yml
+global-exclude __pycache__ *.py[cod] .DS_Store

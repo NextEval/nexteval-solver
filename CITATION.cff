@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using these metadata."
+title: "NextEval Solver"
+abstract: >-
+  An agent-based derivative-free optimizer under strict evaluation budgets: a
+  language-model agent chooses bounded numerical methods while a trusted
+  environment owns the objective, the evaluation ledger and the budget.
+type: software
+authors:
+  - name: "The NextEval Authors"
+version: "1.0.0"
+license: Apache-2.0
+repository-code: "https://github.com/NextEval/nexteval-solver"
+keywords:
+  - derivative-free optimization
+  - zeroth-order optimization
+  - language-model agents
+  - trust region

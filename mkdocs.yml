@@ -1,0 +1,61 @@
+site_name: NextEval Solver
+site_description: Agent-based derivative-free optimization for opaque objectives
+site_url: https://nexteval.github.io/nexteval-solver/
+repo_url: https://github.com/NextEval/nexteval-solver
+repo_name: NextEval/nexteval-solver
+theme:
+  name: material
+  logo: assets/nexteval-mark.svg
+  favicon: assets/nexteval-mark.svg
+  font:
+    text: Inter
+    code: JetBrains Mono
+  palette:
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Use light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Use dark mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+extra_css:
+  - stylesheets/extra.css
+# These source notes are retained for contributors and research provenance but
+# are not part of the compact public user site.
+exclude_docs: |
+  assets/brand/README.md
+  initial-evaluation-recovery.md
+  interop-threat-model.md
+  reasoning-capability.md
+  task-tools.md
+nav:
+  - Home: index.md
+  - Usage: usage.md
+  - API reference: api.md
+  - Agent configuration: agent-configuration.md
+  - Codex task runner: codex-task-runner.md
+  - Pinned agent runtimes: runtime-compatibility.md
+  - Solver options: options.md
+  - Solver trace contract: trace-contract.md
+  - Architecture: architecture.md
+  - Task-agent contract: task-agent.md
+  - Slow objectives and deadlines: deadlines-and-slow-objectives.md
+  - Roadmap: roadmap.md
+  - Tool catalog: tool-catalog.md
+  - Interoperability: interop.md
+  - Support matrix: support-matrix.md
+  - Release readiness: release-checklist.md

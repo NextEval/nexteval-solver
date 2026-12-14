@@ -1,0 +1,11 @@
+{
+  "schema": "nexteval.runtime-pins/1",
+  "recommended": {
+    "codex": {"cli": "0.156.1"},
+    "claude-code": {"sdk": "0.2.158", "cli": "2.1.280"}
+  },
+  "legacy": {
+    "codex": {"cli": "0.154.0"},
+    "claude-code": {"sdk": "0.2.152", "cli": "2.1.259"}
+  }
+}

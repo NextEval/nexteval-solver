@@ -1,0 +1,58 @@
+name: agent-compatibility
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  profiles:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pins.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: pins
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          pins = json.loads(Path('src/nexteval/interop/runtime_versions.json').read_text())
+          matrix = {'include': [dict(profile=name, codex=pins[name]['codex']['cli'],
+                                    sdk=pins[name]['claude-code']['sdk'])
+                                for name in ('recommended', 'legacy')]}
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
+              stream.write('matrix=' + json.dumps(matrix) + '\n')
+          PY
+  wire:
+    needs: profiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.profiles.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -e . 'claude-agent-sdk==${{ matrix.sdk }}'
+      - run: npm install --prefix "$RUNNER_TEMP/codex" --no-audit --no-fund '@openai/codex@${{ matrix.codex }}'
+      - name: Validate exact SDK and CLI pins
+        run: |
+          python tools/check_runtime_profile.py '${{ matrix.profile }}' codex --cli-path "$RUNNER_TEMP/codex/node_modules/.bin/codex"
+          python tools/check_runtime_profile.py '${{ matrix.profile }}' claude-code
+      - name: Real CLI tests against fake loopback APIs (no model credentials)
+        env:
+          RUN_CODEX_WIRE_TESTS: '1'
+          RUN_CLAUDE_WIRE_TESTS: '1'
+          NEXTEVAL_TEST_CODEX_CLI: ${{ runner.temp }}/codex/node_modules/.bin/codex
+        run: |
+          python -m unittest discover -s tests -p 'test_codex*.py' -v
+          python -m unittest discover -s tests -p 'test_claude*.py' -v
+          python -m unittest discover -s tests -p test_runtime_compat.py -v
