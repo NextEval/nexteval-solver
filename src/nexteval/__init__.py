@@ -41,7 +41,9 @@ from .catalog import ToolCatalog, toolset_catalog
 from .engine.episode import AgentRunner, ToolGateway
 from .engine.autopilot import AutopilotRunner, FallbackRunner
 from .interop.claude_task import ClaudeCodeTaskRunner
+from .autonomy import Autonomy, ResolvedAutonomy, RunnerCapabilities, resolve_autonomy
 from .interop.codex_task import CodexTaskRunner
+from .interop.codex_workspace import CodexWorkspaceRunner
 from .models import (
     AnthropicCompatClient,
     AzureOpenAICompatClient,
@@ -67,7 +69,12 @@ __all__ = [
     "NativeToolRunner",
     "ToolCallingTaskRunner",
     "ClaudeCodeTaskRunner",
+    "Autonomy",
     "CodexTaskRunner",
+    "CodexWorkspaceRunner",
+    "ResolvedAutonomy",
+    "RunnerCapabilities",
+    "resolve_autonomy",
     "build_task_messages",
     "portable_tool_specs",
     "check_tool_registration",
@@ -104,4 +111,4 @@ __all__ = [
     "TextModel",
     "TokenUsage",
 ]
-__version__ = "1.0.0"
+__version__ = "2.0.0"

@@ -60,6 +60,10 @@ class OptimizationHistory:
     def __init__(self) -> None:
         self._records: list[EvaluationRecord] = []
         self._cache: dict[bytes, EvaluationRecord] = {}
+        self._best: EvaluationRecord | None = None
+        self._valid_count: int = 0
+        self._invalid_count: int = 0
+        self._version: int = 0
 
     def __len__(self) -> int:
         return len(self._records)
@@ -78,12 +82,38 @@ class OptimizationHistory:
     def find_cached(self, x: np.ndarray) -> EvaluationRecord | None:
         return self._cache.get(self.key(x))
 
+    @property
+    def version(self) -> int:
+        return self._version
+
+    @property
+    def valid_count(self) -> int:
+        return self._valid_count
+
+    @property
+    def invalid_count(self) -> int:
+        return self._invalid_count
+
+    def slice_after(self, after_eval_id: int = 0, limit: int | None = None) -> tuple[EvaluationRecord, ...]:
+        """O(k) incremental slice of records strictly after ``after_eval_id``."""
+        start = max(0, int(after_eval_id))
+        if start >= len(self._records):
+            return ()
+        end = len(self._records) if limit is None else min(len(self._records), start + max(0, int(limit)))
+        return tuple(self._records[start:end])
+
     def append(self, record: EvaluationRecord) -> None:
         """Kernel-internal: only EvaluationTransaction may call this."""
 
         self._records.append(record)
+        self._version += 1
         if record.valid:
+            self._valid_count += 1
             self._cache.setdefault(self.key(record.x), record)
+            if self._best is None or float(record.value) < float(self._best.value):
+                self._best = record
+        elif record.status == "invalid":
+            self._invalid_count += 1
 
     def cache_failure(self, record: EvaluationRecord) -> None:
         """Cache an INVALID record so its point is never re-evaluated.
@@ -118,10 +148,12 @@ class OptimizationHistory:
         return result
 
     def best(self) -> EvaluationRecord:
-        records = self.valid_records(unique=False)
-        if not records:
+        if self._best is None:
             raise RuntimeError("No valid objective evaluation is available")
-        return min(records, key=lambda record: float(record.value))
+        return self._best
+
+    def best_or_none(self) -> EvaluationRecord | None:
+        return self._best
 
     def recent(self, count: int = 12) -> list[EvaluationRecord]:
         return self._records[-count:]

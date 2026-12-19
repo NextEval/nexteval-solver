@@ -1361,6 +1361,10 @@ class DFOTaskEnvironment:
             decision_memory=self._decision_memory,
             trace=self._trace,
             options=self._options,
+            deadline=(
+                None if self._options.wall_time_limit_s is None
+                else self._started + float(self._options.wall_time_limit_s)
+            ),
             remeasure_nonfinite=remeasure_nonfinite,
         )
         self._invalidate_snapshot()
@@ -2319,6 +2323,11 @@ def run_task_episode(
     concluded = False
     try:
         environment.initialize()
+        if environment.status is None and environment._state.budget.exhausted:
+            # Initialization itself consumed the entire objective evaluation
+            # budget (e.g., maxfev=1); conclude with status 1 without entering
+            # the runner with zero remaining evaluations.
+            environment.status = 1
         if environment.status is None and environment.wall_deadline_passed():
             # The initial evaluation (which cannot be preempted) consumed the
             # whole wall budget. There is ONE global deadline: the runner is

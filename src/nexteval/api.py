@@ -73,6 +73,7 @@ def minimize(
     model: TextModel | Mapping[str, Any] | str | None = None,
     toolset: str | None = None,
     runner: Any | None = None,
+    autonomy: str | None = None,
     options: Mapping[str, Any] | SolverOptions | None = None,
 ) -> DFOResult:
     """Minimize a scalar objective using agent-based derivative-free optimization.
@@ -132,11 +133,46 @@ def minimize(
     registry = resolve_toolset(toolset).with_analysis_helpers(parsed.analysis_helpers)
     if default_runner:
         runner = _default_task_runner(parsed.runner_options)
-    parsed = parsed.with_effective(toolset=toolset)
+
+    # Resolve Solver 2.0 autonomy tier BEFORE any objective evaluation.
+    from nexteval.autonomy import resolve_autonomy, runner_capabilities, runner_model_id
+
+    if autonomy is not None:
+        if "autonomy" in parsed._explicit_fields and parsed.autonomy != autonomy:
+            raise ValueError("autonomy= conflicts with options['autonomy']")
+        requested_autonomy = autonomy
+    else:
+        requested_autonomy = parsed.autonomy
+    resolved_autonomy = resolve_autonomy(
+        requested_autonomy,  # type: ignore[arg-type]
+        capabilities=runner_capabilities(runner),
+        model_id=runner_model_id(runner, model),
+    )
+    parsed = parsed.with_effective(toolset=toolset, autonomy=requested_autonomy)
+
+    if resolved_autonomy.effective in ("hybrid", "full"):
+        from nexteval.engine.workspace_episode import run_workspace_episode
+
+        result = run_workspace_episode(
+            fun,
+            point,
+            args,
+            runner=runner,
+            options=parsed,
+            resolved_autonomy=resolved_autonomy,
+            toolset_source=toolset,
+        )
+        result.option_schema = "nexteval.options/2"
+        return result
+
+    # Guided tier: if runner is a workspace runner, delegate cleanly to its guided harness
+    guided_fn = getattr(runner, "guided_delegate", None)
+    effective_runner = guided_fn() if callable(guided_fn) else runner
 
     from nexteval.engine.episode import run_task_episode
 
-    result = run_task_episode(fun, point, args, runner=runner, options=parsed,
+    result = run_task_episode(fun, point, args, runner=effective_runner, options=parsed,
                               registry=registry, text_model=model, toolset_source=toolset)
     result.option_schema = "nexteval.options/2"
+    result.autonomy = resolved_autonomy.to_dict()
     return result
