@@ -22,6 +22,13 @@ import numpy as np
 from nexteval.numerics.mfn import MFNSystem
 from nexteval.numerics.trust_region import trust_region_step
 from nexteval.runtime.ledger import LedgerSnapshot
+from nexteval.runtime.telemetry import enter_internal, exit_internal, record_call
+
+__all__ = ["TrustRegion", "fit", "geometry", "replicates"]
+
+
+def __dir__() -> list[str]:
+    return list(__all__)
 
 EXTREME_SCALE_THRESHOLD = 1e3
 
@@ -42,6 +49,7 @@ class ReplicateStats:
 
 def replicates(snapshot: LedgerSnapshot) -> ReplicateStats:
     """Group valid observations by exact coordinate and compute absolute + relative sigma."""
+    record_call("primitives.replicates")
     ok = snapshot.valid & np.isfinite(snapshot.F)
     n = snapshot.dimension
     if not np.any(ok):
@@ -418,6 +426,24 @@ def fit(
     ``raw=True``), fits in ``asinh(F / s)`` coordinates with two Huber IRLS
     passes so 1e10 outliers never distort the local step.
     """
+    record_call("primitives.fit")
+    enter_internal()
+    try:
+        return _fit_impl(snapshot, center, radius, kind=kind, prior=prior, aggregate=aggregate, raw=raw)
+    finally:
+        exit_internal()
+
+
+def _fit_impl(
+    snapshot: LedgerSnapshot,
+    center: Any = None,
+    radius: float | None = None,
+    *,
+    kind: str = "auto",
+    prior: np.ndarray | None = None,
+    aggregate: str = "auto",
+    raw: bool = False,
+) -> LocalModel:
     n = snapshot.dimension
     if center is None:
         best = snapshot.best_or_none()
@@ -599,6 +625,7 @@ def geometry(
     seed: int = 0,
 ) -> list[np.ndarray]:
     """Propose ``count`` rotation-equivariant geometry-improving points around ``center``."""
+    record_call("primitives.geometry")
     n = snapshot.dimension
     count = max(0, int(count))
     if count == 0:
@@ -695,6 +722,7 @@ class TrustRegion:
         rhoend: float = 1e-6,
         seed: int = 0,
     ) -> None:
+        record_call("primitives.TrustRegion")
         self._n = snapshot.dimension
         self.radius = float(radius)
         self.rhoend = float(rhoend)
@@ -741,6 +769,14 @@ class TrustRegion:
 
     def ask(self) -> Proposal:
         """Return the next candidate point without calling ``fun``."""
+        record_call("primitives.TrustRegion.ask")
+        enter_internal()
+        try:
+            return self._ask_impl()
+        finally:
+            exit_internal()
+
+    def _ask_impl(self) -> Proposal:
         snap = self._current_snapshot()
         best = snap.best_or_none()
         center = best[0] if best is not None else self._x0.copy()

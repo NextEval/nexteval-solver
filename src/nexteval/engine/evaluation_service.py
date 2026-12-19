@@ -102,7 +102,7 @@ class EvaluationService:
         self._trust_region = TrustRegionState()
         self._radius_policy = resolve_radius_policy(options.radius_policy)
         self._decision_memory = DecisionMemory()
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._replay: dict[bytes, _ReplayEntry] = {}
         self._status: int | None = None
         self._revoked: bool = False
@@ -176,14 +176,15 @@ class EvaluationService:
     def _check_admission_locked(self) -> int | None:
         if self._revoked:
             return RC_REVOKED
+        if self._state.budget.exhausted:
+            if self._status is None:
+                self._status = 1
+            return RC_BUDGET_EXHAUSTED
         if self._status is not None:
             return RC_TERMINATED
         if self._deadline is not None and time.monotonic() >= self._deadline:
             self._status = 8
             return RC_TERMINATED
-        if self._state.budget.exhausted:
-            self._status = 1
-            return RC_BUDGET_EXHAUSTED
         if self._state.invalid_evaluations >= self._options.invalid_limit():
             self._status = 4
             return RC_TERMINATED
@@ -426,19 +427,26 @@ class EvaluationService:
                 "nfev": int(self._state.budget.nfev),
                 "remaining": int(self._state.budget.remaining),
             }
+        from nexteval.agent.action_schema import validate_parameters
+
+        allowed_campaigns = {
+            "run_trust_region", "run_line_search", "run_poll_sweep",
+            "run_coordinate_search", "run_geometry_rebuild", "newton_jump",
+        }
         manuals = self._registry.campaign_manuals()
-        if name not in manuals:
-            return {"ok": False, "error": f"Unknown campaign {name!r}; known: {sorted(manuals)}"}
+        if name not in allowed_campaigns or name not in manuals:
+            return {"ok": False, "error": f"Unknown or disallowed campaign {name!r}; known: {sorted(allowed_campaigns & set(manuals))}"}
         params = dict(parameters or {})
-        req_evals = int(
-            params.pop("max_evaluations", min(2 * self._state.dimension + 1, self._state.budget.remaining))
-        )
-        if req_evals < 1:
-            return {"ok": False, "error": "max_evaluations must be >= 1"}
-        cap = min(req_evals, int(self._state.budget.remaining))
+        raw_req = params.get("max_evaluations", min(2 * self._state.dimension + 1, self._state.budget.remaining))
+        if isinstance(raw_req, bool) or not isinstance(raw_req, int) or raw_req < 1:
+            return {"ok": False, "error": "max_evaluations must be an integer >= 1"}
+        schema = manuals[name].json_schema()
+        val_err = validate_parameters(params, schema)
+        if val_err is not None:
+            return {"ok": False, "error": f"Invalid parameters for {name}: {val_err}"}
+        cap = min(int(raw_req), int(self._state.budget.remaining))
         if self._options.max_evals_per_method_call is not None:
             cap = min(cap, int(self._options.max_evals_per_method_call))
-
         resolved_params = resolve_parameters_from_manual(manuals[name], params)
         campaign_id = self._method_book.campaigns + 1
         ctx = MethodContext(
@@ -464,11 +472,15 @@ class EvaluationService:
         f_before = float(best_before.value) if best_before is not None else math.inf
         nfev_before = int(self._state.budget.nfev)
         spent = 0
+        idle = 0
         stop: MethodStop | None = None
         step_idx = 0
         trace = self._trace or TraceWriter(self._options.run_path(), self._state.run_id, config=self._options.resolved_trace())
 
         while spent < cap and self._check_admission_locked() is None:
+            if idle >= 3:
+                stop = MethodStop("no_progress", {"idle_steps": idle})
+                break
             snap = self._make_snapshot_locked()
             try:
                 step = method.next(snap)
@@ -521,6 +533,7 @@ class EvaluationService:
             )
             fresh = len(applied.produced_eval_ids)
             spent += fresh
+            idle = idle + 1 if fresh == 0 else 0
             self._campaign_evals += fresh
             method.observe(step, applied, self._make_snapshot_locked())
             if applied.ftarget_hit:

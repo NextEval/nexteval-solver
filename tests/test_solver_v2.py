@@ -155,6 +155,7 @@ class WorkspaceAccountingAndBridgeTests(unittest.TestCase):
             autonomy="full",
             options={"maxfev": 3, "invalid_eval_limit": 3},
         )
+        self.assertIsNone(res.runner_error)
         self.assertEqual(res.nfev, 3)
         self.assertEqual(res.status, 1)
         self.assertAlmostEqual(res.fun, 0.02, places=10)
@@ -299,6 +300,9 @@ class MonitorAndPrimitivesTests(unittest.TestCase):
         captured = {}
 
         def body(spec, sock):
+            old_ep = os.environ.get("NEXTEVAL_SOCKET")
+            os.environ["NEXTEVAL_SOCKET"] = sock
+            telemetry._COUNTS.clear()
             c = BridgeClient(sock)
             led = Ledger(c)
             mon = Monitor(led)
@@ -488,6 +492,102 @@ class RC2RobustnessTests(unittest.TestCase):
         out = tr.tell(prop, 9.99)
         self.assertTrue(out["improved"])
         self.assertEqual(tr.radius, 1.0)  # MUST NOT halve!
+
+
+
+
+class RC4AuditFixTests(unittest.TestCase):
+    def test_finalize_does_not_deadlock(self):
+        def body(spec, sock):
+            c = BridgeClient(sock)
+            try:
+                c.evaluate_point(np.array([0.2, 0.2]))
+                st = c.finalize("done")
+                self.assertEqual(st["status"], 7)
+            finally:
+                c.close()
+            return {"stop": "completed"}
+
+        res = minimize(
+            lambda x: float(x @ x),
+            np.ones(2),
+            runner=_InProcessWorkspaceRunner(body),
+            autonomy="full",
+            options={"maxfev": 10},
+        )
+        self.assertIsNone(res.runner_error)
+        self.assertEqual(res.status, 7)
+
+    def test_primitives_dir_is_clean_and_true_telemetry_counts_real_calls(self):
+        self.assertEqual(dir(primitives), ["TrustRegion", "fit", "geometry", "replicates"])
+        from nexteval.runtime import telemetry
+
+        # Nested monitor.report() calls fit/replicates internally but MUST NOT inflate primitives.* counts!
+        def body(spec, sock):
+            old_ep = os.environ.get("NEXTEVAL_SOCKET")
+            os.environ["NEXTEVAL_SOCKET"] = sock
+            telemetry._COUNTS.clear()
+            c = BridgeClient(sock)
+            led = Ledger(c)
+            mon = Monitor(led)
+            try:
+                c.evaluate_point(np.array([0.5, 0.0]))
+                c.evaluate_point(np.array([0.0, 0.5]))
+                mon.report()
+                # Explicitly call primitives.fit once
+                primitives.fit(led.snapshot())
+                telemetry.flush()
+            finally:
+                c.close()
+                if old_ep is None: os.environ.pop("NEXTEVAL_SOCKET", None)
+                else: os.environ["NEXTEVAL_SOCKET"] = old_ep
+            return {"stop": "completed"}
+
+        res = minimize(
+            lambda x: float(x @ x),
+            np.ones(2),
+            runner=_InProcessWorkspaceRunner(body),
+            autonomy="full",
+            options={"maxfev": 10},
+        )
+        self.assertIsNone(res.runner_error)
+        self.assertGreaterEqual(res.telemetry.get("monitor.report", 0), 1)
+        self.assertGreaterEqual(res.telemetry.get("primitives.fit", 0), 1)
+        self.assertEqual(res.telemetry.get("primitives.TrustRegion", 0), 0)
+
+    def test_fifo_rejects_symlink_and_regular_file_and_survives_dead_reader(self):
+        from nexteval.bridge.fifo import FifoBridgeServer
+
+        td = Path(tempfile.mkdtemp(prefix="nx-fifo-sec-"))
+        opts = SolverOptions(maxfev=10)
+        h = OptimizationHistory()
+        b = BudgetLedger(10)
+        tx = EvaluationTransaction(ObjectiveInvoker(lambda x: float(x @ x), (), 2), b, h, lambda *a: None, cache_evaluations=False)
+        st = OptimizationState(run_id="sec", dimension=2, budget=b, history=h, radius=1.0, initial_radius=1.0)
+        svc = EvaluationService(state=st, transaction=tx, options=opts, x0=np.ones(2), started_monotonic=time.monotonic(), observation_policy={}, capabilities={})
+        ipc = td / "ipc"
+        srv = FifoBridgeServer(ipc, svc)
+        srv.start()
+        try:
+            # Create a regular file and symlink pretending to be resp.* -> server MUST refuse them!
+            (ipc / "resp.fakefile").write_text("x")
+            os.symlink("/etc/hosts", ipc / "resp.symlink")
+            with self.assertRaises(Exception):
+                srv._validate_and_open_resp_fd("resp.fakefile")
+            with self.assertRaises(Exception):
+                srv._validate_and_open_resp_fd("resp.symlink")
+            with self.assertRaises(Exception):
+                srv._validate_and_open_resp_fd("../escape")
+
+            # Normal client still succeeds cleanly over FIFO
+            cli = BridgeClient(srv.endpoint)
+            val = cli.evaluate_point(np.array([0.5, 0.5]))
+            self.assertAlmostEqual(val, 0.5)
+            cli.close()
+        finally:
+            srv.stop()
+            import shutil
+            shutil.rmtree(td, ignore_errors=True)
 
 
 if __name__ == "__main__":

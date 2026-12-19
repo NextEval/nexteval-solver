@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from nexteval.runtime.client import BridgeClient
+from nexteval.runtime.telemetry import record_call
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,7 @@ class Ledger:
 
     def snapshot(self) -> LedgerSnapshot:
         """Return a fresh consistent snapshot synced incrementally from the host."""
+        record_call("ledger.snapshot")
         self._sync()
         hello = self._client.hello()
         n = int(hello["dimension"])
@@ -149,6 +151,7 @@ class Ledger:
         )
 
     def best(self) -> tuple[np.ndarray, float]:
+        record_call("ledger.best")
         return self.snapshot().best()
 
     @property

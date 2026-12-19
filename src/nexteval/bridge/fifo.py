@@ -1,21 +1,23 @@
-"""Filesystem FIFO transport for ``nexteval.eval/1`` (works inside strict seccomp sandboxes).
+"""Hardened filesystem FIFO transport for ``nexteval.eval/1``.
 
-Linux ``workspace-write`` seccomp blocks ``socket.connect(AF_UNIX)`` while
-allowing ordinary filesystem I/O inside the workspace. This transport speaks
-the exact same binary ``nexteval.eval/1`` wire protocol over named pipes inside
-a per-episode IPC directory:
-
-- Host holds ``req.fifo`` open with ``O_RDWR`` (never blocks on open / never SIGPIPEs).
-- Each client creates a private ``resp.<pid>.<tid>.fifo`` once per process
-  (reused across thousands of calls) and sends ``[u16 name_len][name_utf8][HEADER][PAYLOAD]``
-  under an advisory ``fcntl.flock`` on ``ipc.lock``.
-- Host dispatches to the exact same ``EvaluationService`` and writes
-  ``[HEADER][PAYLOAD]`` to the client's response FIFO.
+Security & robustness guarantees (RC4):
+- Pins ``ipc_dir`` with an open directory FD (``O_DIRECTORY``) and opens client
+  response targets exclusively via ``dir_fd`` with ``O_NOFOLLOW | O_NONBLOCK``
+  and ``stat.S_ISFIFO(os.fstat(fd).st_mode)`` verification (symlink / regular-
+  file attacks rejected before dispatch).
+- Bounded nonblocking writes (``select`` with 1.0s ceiling) so a dead/wedged
+  client reader can NEVER hang the host FIFO server thread.
+- Bounded LRU cache of at most 32 open response FDs to prevent FD leaks over
+  long multi-process episodes.
 """
 from __future__ import annotations
 
+import collections
+import errno
 import os
+import select
 import shutil
+import stat
 import struct
 import threading
 import time
@@ -41,6 +43,9 @@ from nexteval.bridge.protocol import (
 )
 from nexteval.engine.evaluation_service import EvaluationService
 
+MAX_OPEN_RESP_FDS = 32
+REPLY_WRITE_TIMEOUT_S = 1.0
+
 
 def _read_exact_fd(fd: int, count: int) -> bytes:
     if count == 0:
@@ -54,28 +59,46 @@ def _read_exact_fd(fd: int, count: int) -> bytes:
     return bytes(buf)
 
 
-def _write_all_fd(fd: int, data: bytes) -> None:
+def _write_all_nonblocking(fd: int, data: bytes, *, timeout_s: float = REPLY_WRITE_TIMEOUT_S) -> bool:
+    """Write ``data`` to a nonblocking FIFO FD with a hard deadline; False if reader wedged."""
     view = memoryview(data)
     written = 0
+    deadline = time.monotonic() + timeout_s
     while written < len(data):
-        n = os.write(fd, view[written:])
+        rem = deadline - time.monotonic()
+        if rem <= 0.0:
+            return False
+        _, ready, _ = select.select([], [fd], [], min(rem, 0.2))
+        if not ready:
+            continue
+        try:
+            n = os.write(fd, view[written:])
+        except BlockingIOError:
+            continue
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                continue
+            return False
         if n <= 0:
-            raise OSError("Short write to FIFO")
+            return False
         written += n
+    return True
 
 
 class FifoBridgeServer:
-    """Binary FIFO RPC server backed by ``EvaluationService``."""
+    """Hardened binary FIFO RPC server backed by ``EvaluationService``."""
 
-    def __init__(self, ipc_dir: str | Path, service: EvaluationService) -> None:
+    def __init__(self, ipc_dir: str | Path, service: EvaluationService, *, cleanup_dir: bool = True) -> None:
         self.ipc_dir = Path(ipc_dir)
         self._service = service
+        self._cleanup_dir = bool(cleanup_dir)
         self._req_path = self.ipc_dir / "req.fifo"
         self._lock_path = self.ipc_dir / "ipc.lock"
+        self._dir_fd: int | None = None
         self._req_fd: int | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._resp_fds: dict[str, int] = {}
+        self._resp_fds: collections.OrderedDict[str, int] = collections.OrderedDict()
 
     @property
     def endpoint(self) -> str:
@@ -83,11 +106,13 @@ class FifoBridgeServer:
 
     def start(self) -> None:
         self.ipc_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.ipc_dir, 0o700)
         if self._req_path.exists():
             self._req_path.unlink()
         os.mkfifo(self._req_path, 0o600)
         self._lock_path.touch(exist_ok=True)
-        self._req_fd = os.open(str(self._req_path), os.O_RDWR)
+        self._dir_fd = os.open(str(self.ipc_dir), os.O_RDONLY | os.O_DIRECTORY)
+        self._req_fd = os.open("req.fifo", os.O_RDWR | os.O_NOFOLLOW, dir_fd=self._dir_fd)
         self._thread = threading.Thread(
             target=self._serve_loop, name="nexteval-fifo-bridge", daemon=True
         )
@@ -96,37 +121,72 @@ class FifoBridgeServer:
     def stop(self) -> None:
         self._stop.set()
         self._service.revoke()
-        # Wake blocked read with a 2-byte zero sentinel
         if self._req_fd is not None:
             try:
                 os.write(self._req_fd, b"\x00\x00")
             except OSError:
                 pass
         if self._thread is not None:
-            self._thread.join(timeout=2.0)
-        if self._req_fd is not None:
-            try:
-                os.close(self._req_fd)
-            except OSError:
-                pass
-            self._req_fd = None
+            self._thread.join(timeout=3.0)
         for fd in list(self._resp_fds.values()):
             try:
                 os.close(fd)
             except OSError:
                 pass
         self._resp_fds.clear()
-        shutil.rmtree(self.ipc_dir, ignore_errors=True)
+        if self._req_fd is not None:
+            try:
+                os.close(self._req_fd)
+            except OSError:
+                pass
+            self._req_fd = None
+        if self._dir_fd is not None:
+            try:
+                os.close(self._dir_fd)
+            except OSError:
+                pass
+            self._dir_fd = None
+        if self._cleanup_dir:
+            shutil.rmtree(self.ipc_dir, ignore_errors=True)
 
-    def _get_resp_fd(self, name: str) -> int:
-        fd = self._resp_fds.get(name)
+    def _evict_resp_fd(self, name: str) -> None:
+        fd = self._resp_fds.pop(name, None)
         if fd is not None:
-            return fd
-        # Strict path safety: only flat filenames inside ipc_dir
-        if "/" in name or "\\" in name or ".." in name or not name.startswith("resp."):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def _validate_and_open_resp_fd(self, name: str) -> int:
+        if name in self._resp_fds:
+            self._resp_fds.move_to_end(name)
+            return self._resp_fds[name]
+        if (
+            not name
+            or "/" in name
+            or "\\" in name
+            or ".." in name
+            or not name.startswith("resp.")
+            or len(name) > 128
+        ):
             raise ProtocolError(f"Invalid FIFO response target: {name!r}")
-        path = self.ipc_dir / name
-        fd = os.open(str(path), os.O_RDWR)
+        assert self._dir_fd is not None
+        # Open exclusively inside pinned dir_fd with O_NOFOLLOW | O_NONBLOCK; verify FIFO via fstat!
+        flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open(name, flags, dir_fd=self._dir_fd)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISFIFO(st.st_mode):
+                raise ProtocolError(f"Target {name!r} is not a FIFO")
+        except BaseException:
+            os.close(fd)
+            raise
+        while len(self._resp_fds) >= MAX_OPEN_RESP_FDS:
+            _, old_fd = self._resp_fds.popitem(last=False)
+            try:
+                os.close(old_fd)
+            except OSError:
+                pass
         self._resp_fds[name] = fd
         return fd
 
@@ -135,15 +195,13 @@ class FifoBridgeServer:
             PROTOCOL_MAGIC, PROTOCOL_VERSION, opcode, 0, len(payload), req_id
         )
         try:
-            fd = self._get_resp_fd(resp_name)
-            _write_all_fd(fd, header + payload)
-        except OSError:
-            old = self._resp_fds.pop(resp_name, None)
-            if old is not None:
-                try:
-                    os.close(old)
-                except OSError:
-                    pass
+            fd = self._validate_and_open_resp_fd(resp_name)
+        except (OSError, ProtocolError):
+            self._evict_resp_fd(resp_name)
+            return
+        ok = _write_all_nonblocking(fd, header + payload)
+        if not ok:
+            self._evict_resp_fd(resp_name)
 
     def _serve_loop(self) -> None:
         assert self._req_fd is not None
@@ -158,6 +216,8 @@ class FifoBridgeServer:
                 if self._stop.is_set():
                     break
                 continue
+            if name_len > 256:
+                break
             try:
                 resp_name = _read_exact_fd(fd, name_len).decode("utf-8")
                 header = _read_exact_fd(fd, HEADER_SIZE)
@@ -173,6 +233,12 @@ class FifoBridgeServer:
                 payload = _read_exact_fd(fd, length)
             except (EOFError, OSError, UnicodeDecodeError):
                 break
+
+            # Validate target FIFO BEFORE spending any evaluation!
+            try:
+                self._validate_and_open_resp_fd(resp_name)
+            except (OSError, ProtocolError):
+                continue
 
             try:
                 if op == OP_EVAL:

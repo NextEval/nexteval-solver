@@ -13,6 +13,7 @@ import numpy as np
 from nexteval.autonomy import ResolvedAutonomy
 from nexteval.bridge.fifo import FifoBridgeServer
 from nexteval.bridge.server import BridgeServer
+from nexteval.runtime.telemetry import aggregate_telemetry_dir
 from nexteval.engine.budget import BudgetLedger
 from nexteval.engine.evaluation_service import EvaluationService
 from nexteval.engine.history import OptimizationHistory
@@ -123,7 +124,7 @@ def run_workspace_episode(
         rng=rng,
         run_on_owner_thread=False,
     )
-    if init_status is not None:
+    if init_status is not None and init_status != -1:
         service.status = init_status
     elif budget.exhausted:
         service.status = 1
@@ -136,9 +137,11 @@ def run_workspace_episode(
     if service.status is None:
         use_fifo = getattr(runner, "bridge_transport", "unix") == "fifo"
         sock_dir = Path(tempfile.mkdtemp(prefix="nexteval-ipc-"))
+        telemetry_counts: dict[str, int] = {}
+        keep_ws = bool(getattr(runner, "keep_workspace", False))
         if use_fifo:
             ipc_dir = sock_dir / "work" / ".nexteval_ipc"
-            server: Any = FifoBridgeServer(ipc_dir, service)
+            server: Any = FifoBridgeServer(ipc_dir, service, cleanup_dir=not keep_ws)
             endpoint = server.endpoint
             extra_ws_root = str(sock_dir)
         else:
@@ -177,11 +180,16 @@ def run_workspace_episode(
                     service.status = 9
         finally:
             service.revoke()
+            if use_fifo:
+                telemetry_counts = aggregate_telemetry_dir(ipc_dir)
+            else:
+                telemetry_counts = aggregate_telemetry_dir(sock_dir)
             server.stop()
-            try:
-                import shutil as _sh; _sh.rmtree(sock_dir, ignore_errors=True)
-            except OSError:
-                pass
+            if not keep_ws:
+                try:
+                    import shutil as _sh; _sh.rmtree(sock_dir, ignore_errors=True)
+                except OSError:
+                    pass
 
         if service.interrupted is not None:
             raise service.interrupted
@@ -265,4 +273,5 @@ def run_workspace_episode(
     result.runner_error = runner_error
     result.raw_eval_calls = int(service.raw_eval_calls)
     result.campaign_calls = int(service.campaign_calls)
+    result.telemetry = dict(telemetry_counts) if "telemetry_counts" in locals() else {}
     return result

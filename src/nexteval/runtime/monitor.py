@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 
 from nexteval.runtime.ledger import Ledger, LedgerSnapshot
+from nexteval.runtime.telemetry import enter_internal, exit_internal, record_call
 from nexteval.runtime.primitives import (
     EXTREME_SCALE_THRESHOLD,
     _select_local_points,
@@ -125,6 +126,22 @@ class Monitor:
     ) -> MonitorReport:
         """Compute factual monitoring metrics (0 extra objective evaluations)."""
         self.report_calls += 1
+        record_call("monitor.report_details" if details else "monitor.report")
+        enter_internal()
+        try:
+            return self._report_impl(center=center, radius=radius, window=window, details=details, snapshot=snapshot)
+        finally:
+            exit_internal()
+
+    def _report_impl(
+        self,
+        *,
+        center: Any = None,
+        radius: float | None = None,
+        window: int | None = None,
+        details: bool = False,
+        snapshot: LedgerSnapshot | None = None,
+    ) -> MonitorReport:
         snap = snapshot if snapshot is not None else self._ledger.snapshot()
         c_key = None if center is None else tuple(float(v) for v in np.asarray(center, dtype=float).ravel())
         cache_key = (snap.ledger_version, c_key, radius, window, bool(details))

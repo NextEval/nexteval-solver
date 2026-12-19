@@ -194,7 +194,8 @@ class CodexWorkspaceRunner:
         wall_rem = spec.get("wall_time_remaining_s")
         limits = [x for x in (self.timeout_s, wall_rem) if x is not None]
         eff_timeout = min(float(x) for x in limits) if limits else 600.0
-        eff_timeout = max(5.0, eff_timeout)
+        if eff_timeout <= 0.0:
+            return {"stop": "wall-timeout", "returncode": -1, "elapsed_s": 0.0, "turns": 0, "tool_commands": 0, "events_count": 0, "usage": {}}
 
         host_root = spec.get("host_workspace_root")
         temp_created = self.workspace_root is None and not host_root
@@ -218,9 +219,14 @@ class CodexWorkspaceRunner:
 
         # Put nexteval package source on PYTHONPATH so nexteval.runtime imports cleanly
         pkg_src = str(Path(__file__).resolve().parents[2])
-        env = dict(os.environ)
+        # Minimal environment allowlist: never forward arbitrary host credentials to workspace subprocesses
+        _ALLOW = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "CODEX_HOME",
+                  "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+                  "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")
+        env = {k: os.environ[k] for k in _ALLOW if k in os.environ}
         env.update(self.env_extra)
         env["NEXTEVAL_SOCKET"] = str(socket_path)
+        env["NEXTEVAL_TELEMETRY_DIR"] = (str(socket_path)[len("fifo://"):] if str(socket_path).startswith("fifo://") else str(Path(socket_path).parent))
         env["OPENBLAS_NUM_THREADS"] = "1"
         env["OMP_NUM_THREADS"] = "1"
         env["MKL_NUM_THREADS"] = "1"
