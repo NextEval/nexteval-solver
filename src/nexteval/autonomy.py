@@ -40,6 +40,7 @@ FULL_TIER_MODELS: frozenset[str] = frozenset({
 
 HYBRID_TIER_MODELS: frozenset[str] = frozenset({
     "gpt-6.1-sol",
+    "gpt-6.1-terra",
     "gpt-6-astra",
     "gpt-6-sol",
     "deepseek-v4.1-flash",
@@ -53,7 +54,6 @@ GUIDED_TIER_MODELS: frozenset[str] = frozenset({
     "gpt-5.6-luna",
     "gpt-6-luna",
     "gpt-5.6-terra",
-    "gpt-6.1-terra",
     "claude-haiku-5.5",
     "claude-haiku-5-5",
     "mimo-v2.6-flash",
