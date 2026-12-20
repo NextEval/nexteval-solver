@@ -858,8 +858,11 @@ def apply_resolved_decision(
             decision_id=state.decision_id,
             source_tool=resolved.action.tool,
         )]
-        if remeasure_nonfinite and _remeasure_nonfinite(
-                commits[0], state.history, budget, deadline):
+        if (
+            remeasure_nonfinite
+            and (state.invalid_evaluations + 1) < options.invalid_limit()
+            and _remeasure_nonfinite(commits[0], state.history, budget, deadline)
+        ):
             commits.append(transaction.commit(
                 resolved.points[index],
                 decision_id=state.decision_id,

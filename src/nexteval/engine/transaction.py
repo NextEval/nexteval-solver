@@ -27,6 +27,18 @@ from .history import EvaluationRecord, OptimizationHistory
 from .objective import ObjectiveInvoker
 
 
+
+
+def _safe_exception_text(exc: BaseException) -> str:
+    """Format an objective exception without ever raising during accounting."""
+    name = type(exc).__name__
+    try:
+        detail = str(exc)
+    except Exception:
+        detail = "<unprintable exception>"
+    return f"{name}: {detail}" if detail else name
+
+
 @dataclass(frozen=True)
 class CommitOutcome:
     record: EvaluationRecord
@@ -92,11 +104,11 @@ class EvaluationTransaction:
         except Exception as exc:  # Objective failures are data; the call still happened.
             value = None
             status = "invalid"
-            error = f"{type(exc).__name__}: {exc}"
+            error = _safe_exception_text(exc)
         except BaseException as exc:  # Interrupts commit the record first, then propagate.
             value = None
             status = "interrupted"
-            error = f"{type(exc).__name__}: {exc}"
+            error = _safe_exception_text(exc)
             interrupt = exc
         wall_time = perf_counter() - start
 

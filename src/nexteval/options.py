@@ -210,6 +210,17 @@ class SolverOptions:
     #: optimum or coordinate beyond what get_state already returns. Off by
     #: default so it can be measured as a treatment before it becomes one.
     include_tool_readiness: bool = False
+    #: Solver 2.0 autonomy tier: "auto" selects from runner capability and
+    #: calibrated model profile; explicit "guided", "hybrid", or "full"
+    #: overrides the default (validated before f(x0)).
+    autonomy: str = "auto"
+    #: Assistance level exposed inside workspace modes ("hybrid" / "full"):
+    #: "ledger" (trusted accounting + history), "monitor" (+ silent 7-metric
+    #: diagnostics), or "primitives" (+ 4 optional numerical building blocks).
+    workspace_assistance: str = "primitives"
+    #: Opt-in deterministic autopilot fallback after a workspace session exits
+    #: or times out with budget remaining. Off by default for clean attribution.
+    workspace_fallback: bool = False
 
     def __init__(self, **options: Any) -> None:
         supplied = dict(options)
@@ -338,14 +349,20 @@ class SolverOptions:
             )
         if not isinstance(self.cache_invalid_evaluations, bool):
             raise ValueError("cache_invalid_evaluations must be a boolean")
-        if self.maxfev < 1:
-            raise ValueError("maxfev must be at least 1")
+        if (isinstance(self.maxfev, bool)
+                or not isinstance(self.maxfev, (int, np.integer))
+                or int(self.maxfev) < 1):
+            raise ValueError("maxfev must be an integer >= 1")
         if self.rhobeg != "auto" and float(self.rhobeg) <= 0:
             raise ValueError("rhobeg must be positive or 'auto'")
         if self.rhoend <= 0:
             raise ValueError("rhoend must be positive")
-        if self.invalid_eval_limit is not None and self.invalid_eval_limit < 1:
-            raise ValueError("invalid_eval_limit must be positive or None")
+        if self.invalid_eval_limit is not None and (
+            isinstance(self.invalid_eval_limit, bool)
+            or not isinstance(self.invalid_eval_limit, (int, np.integer))
+            or int(self.invalid_eval_limit) < 1
+        ):
+            raise ValueError("invalid_eval_limit must be a positive integer or None")
         if (isinstance(self.initial_recovery_evals, bool)
                 or not isinstance(self.initial_recovery_evals, (int, np.integer))
                 or self.initial_recovery_evals < 0):
@@ -371,8 +388,10 @@ class SolverOptions:
             or self.memory_max_entry_chars < 0
         ):
             raise ValueError("agent memory budgets must be nonnegative")
-        if self.task_max_tool_calls < 1:
-            raise ValueError("task_max_tool_calls must be positive")
+        if (isinstance(self.task_max_tool_calls, bool)
+                or not isinstance(self.task_max_tool_calls, (int, np.integer))
+                or int(self.task_max_tool_calls) < 1):
+            raise ValueError("task_max_tool_calls must be a positive integer")
         if self.max_read_result_chars is not None and self.max_read_result_chars < 0:
             raise ValueError("max_read_result_chars must be nonnegative or None")
         if self.wall_time_limit_s is not None and self.wall_time_limit_s <= 0:
@@ -408,6 +427,17 @@ class SolverOptions:
             raise ValueError("analysis_helpers must be True or False")
         if not isinstance(self.analysis_block_scipy, bool):
             raise ValueError("analysis_block_scipy must be True or False")
+        if self.autonomy not in ("auto", "guided", "hybrid", "full"):
+            raise ValueError(
+                f"Unknown autonomy {self.autonomy!r}; known: auto, guided, hybrid, full"
+            )
+        if self.workspace_assistance not in ("ledger", "monitor", "primitives"):
+            raise ValueError(
+                f"Unknown workspace_assistance {self.workspace_assistance!r}; "
+                "known: ledger, monitor, primitives"
+            )
+        if not isinstance(self.workspace_fallback, bool):
+            raise ValueError("workspace_fallback must be True or False")
 
     def memory_budget(self):
         from nexteval.agent.memory import MemoryBudget

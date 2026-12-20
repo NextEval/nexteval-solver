@@ -24,12 +24,48 @@ The solver treats `fun` as an opaque oracle. It does not inspect source code,
 problem names, benchmark identities, known optima, or verifiers. Runtime
 dependency: NumPy. Dimensions and evaluation budgets are configurable.
 
+
+## Tiered autonomy (1.1.0)
+
+`nexteval` keeps one trusted evaluation kernel (single-source ledger, hard
+budget enforcement, and zero-FE diagnostics) while letting you choose the
+agent's operational autonomy via `autonomy="auto" | "guided" | "hybrid" | "full"`:
+
+- **`guided`** — structured stateful numerical campaigns and deterministic
+  autopilot fallback (default for smaller / low-cost models such as `gpt-6-luna`
+  and all legacy task runners).
+- **`hybrid`** — persistent Python/bash workspace with closed-loop `fun(x)` over
+  a sub-millisecond `AF_UNIX`/FIFO kernel bridge, plus shared `campaigns.*` and
+  `monitor.report()` on the exact same ledger (default for mid-tier models such
+  as `gpt-6.1-terra` and `gpt-6.1-sol`).
+- **`full`** — unrestricted shell/Python workspace with automatic ledger sync
+  (`ledger.snapshot()`), silent scale-aware telemetry (`monitor.report()`), and
+  optional rotation-equivariant numerical utilities (`primitives`), with zero
+  tool-schema tax (default for frontier models such as `gpt-6.3-astra`).
+
+```python
+import numpy as np
+import nexteval as ne
+
+def rosenbrock(x):
+    return float(100.0 * (x[1] - x[0] ** 2) ** 2 + (1.0 - x[0]) ** 2)
+
+result = ne.minimize(
+    rosenbrock,
+    np.array([-1.2, 1.0]),
+    runner=ne.CodexWorkspaceRunner(model="gpt-6.3-astra", effort="high"),
+    autonomy="auto",  # resolves to "full" for gpt-6.3-astra, "hybrid" for gpt-6.1-terra, "guided" for gpt-6-luna
+    options={"maxfev": 100},
+)
+print(result.fun, result.nfev, result.autonomy)
+```
+
 ## Install
 
-Install the [1.0.0 release](https://github.com/NextEval/nexteval-solver/releases/tag/v1.0.0) with Python 3.10 or later:
+Install the [1.1.0 release](https://github.com/NextEval/nexteval-solver/releases/tag/v1.1.0) with Python 3.10 or later:
 
 ```bash
-python -m pip install https://github.com/NextEval/nexteval-solver/releases/download/v1.0.0/nexteval_solver-1.0.0-py3-none-any.whl
+python -m pip install https://github.com/NextEval/nexteval-solver/releases/download/v1.1.0/nexteval_solver-1.1.0-py3-none-any.whl
 ```
 
 The distribution is `nexteval-solver`; the import name is `nexteval`.
