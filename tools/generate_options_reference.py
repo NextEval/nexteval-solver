@@ -48,6 +48,9 @@ OPTION_DOCS: dict[str, tuple[str, str]] = {
     "analysis_helpers": ("Campaigns and tools", "Predefine `fit_poly` and `suggest` in the `run_analysis` process and name them in the ANALYSIS paragraph (instructions `nexteval.task-instructions/1+helpers`) and the `run_analysis` manual (catalog `1.0`). `false` defines neither name (calling one is a `NameError`) and delivers catalog `1.0-nohelpers`. Recorded in the manifest, task description and summary."),
     "analysis_block_scipy": ("Campaigns and tools", "Make scipy unavailable to `run_analysis` code even when it is installed (not imported, and importing it is refused). `false` (default): available when installed. The paper experiments ran with it blocked; the agent's instructions do not change."),
     "include_tool_readiness": ("Session and memory", "Include kernel-derived tool-readiness diagnostics in state observations."),
+    "autonomy": ("Execution", "Autonomy tier for workspace-capable runners: `\"auto\"` (default; selects from runner capabilities and calibrated model tier), `\"guided\"` (structured campaign tools), `\"hybrid\"` (persistent workspace + shared campaigns), or `\"full\"` (unrestricted workspace + ledger/monitor assistance)."),
+    "workspace_assistance": ("Execution", "Assistance surface mounted into workspace modes (`\"hybrid\"` / `\"full\"`): `\"ledger\"` (trusted accounting and synced history), `\"monitor\"` (+ silent scale-aware diagnostics), or `\"primitives\"` (default; + four optional rotation-equivariant numerical utilities)."),
+    "workspace_fallback": ("Execution", "Opt-in deterministic autopilot fallback after a workspace session times out or errors with evaluation budget remaining (`false` by default for clean attribution)."),
 }
 
 

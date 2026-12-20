@@ -2,6 +2,41 @@
 
 All notable changes to the public package are recorded here.
 
+## 1.1.0
+
+Unified trusted kernel with tiered operational autonomy (`guided`, `hybrid`,
+`full`, and calibrated `auto`) while preserving full backward compatibility
+with `1.0.0`.
+
+### Tiered autonomy and workspace bridge
+
+- Added `nexteval.autonomy` (`Autonomy`, `RunnerCapabilities`, `ResolvedAutonomy`,
+  `resolve_autonomy`) and optional `autonomy=` parameter on `nexteval.minimize()`
+  and `SolverOptions`.
+- Added `CodexWorkspaceRunner` (`nexteval.interop.codex_workspace`) supporting
+  `guided` (delegating cleanly to `CodexTaskRunner`), `hybrid` (shell/Python
+  workspace + shared stateful `campaigns.*`), and `full` (unrestricted
+  workspace + automatic `ledger`, silent `monitor`, and optional `primitives`).
+- Added serialized `EvaluationService` and binary `nexteval.eval/1` bridge over
+  both `AF_UNIX` and seccomp-safe filesystem FIFOs (~0.065 ms median latency),
+  keeping the user's objective closure strictly in the trusted host process.
+- Added silent, zero-FE, scale-aware `monitor.report()` (within-site relative
+  noise `sigma_rel`, extreme dynamic-range detection, honest curvature and
+  cross-term identifiability) and four optional rotation-equivariant numerical
+  utilities (`primitives.fit`, `geometry`, `TrustRegion`, `replicates`), plus
+  per-process runtime invocation telemetry (`result.telemetry`).
+
+### Kernel hardening
+
+- Fixed `EvaluationTransaction.commit()` to format unprintable objective
+  exceptions safely before ledger append (`nfev == len(ledger)` invariant).
+- Maintained O(1) incremental incumbent index and cursor slicing in
+  `OptimizationHistory`.
+- Enforced strict integer validation on `maxfev`, `invalid_eval_limit`, and
+  `task_max_tool_calls`; guarded non-finite retries against wall deadlines and
+  invalid limits; concluded `maxfev=1` initialization exhaustion cleanly with
+  status `1`.
+
 ## 1.0.0
 
 First public release. The distribution is `nexteval-solver`; the import name is

@@ -10,6 +10,9 @@ Unknown keyword arguments are rejected by the dataclass constructor. Values show
 | Option | Default | Description |
 | --- | ---: | --- |
 | `user_instructions` | `None` | Optional user guidance, shared with task runners; does not replace system instructions or relax gateway limits. Do not put credentials here; enabled traces may retain it. |
+| `autonomy` | `auto` | Autonomy tier for workspace-capable runners: `"auto"` (default; selects from runner capabilities and calibrated model tier), `"guided"` (structured campaign tools), `"hybrid"` (persistent workspace + shared campaigns), or `"full"` (unrestricted workspace + ledger/monitor assistance). |
+| `workspace_assistance` | `primitives` | Assistance surface mounted into workspace modes (`"hybrid"` / `"full"`): `"ledger"` (trusted accounting and synced history), `"monitor"` (+ silent scale-aware diagnostics), or `"primitives"` (default; + four optional rotation-equivariant numerical utilities). |
+| `workspace_fallback` | `false` | Opt-in deterministic autopilot fallback after a workspace session times out or errors with evaluation budget remaining (`false` by default for clean attribution). |
 
 ## Core budget
 
